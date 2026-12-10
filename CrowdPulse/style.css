@@ -1,0 +1,5 @@
+/* stops the preview from being too wide on large screens */
+#preview {
+  max-width: 800px;
+  width: 100%;
+}
