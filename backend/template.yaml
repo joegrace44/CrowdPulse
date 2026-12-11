@@ -1,0 +1,74 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  CrowdPulse prototype - counts the people in a camera frame.
+  Upload a JPEG/PNG to the frames/ folder of the bucket; a Lambda function
+  asks Amazon Rekognition how many people it contains and logs the result.
+
+Globals:
+  Function:
+    Runtime: java21
+    MemorySize: 512       # new account limit
+    Timeout: 30
+    Architectures:
+      - x86_64
+
+Resources:
+
+  # Where frames are uploaded. Private, encrypted, and frames expire after
+  # 1 day as a backstop (the real system will delete them right after counting).
+  FramesBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # Fixed name (not !Ref) so the Lambda policy below can use it without
+      # creating a circular dependency between the bucket and the function.
+      BucketName: !Sub "${AWS::StackName}-frames-${AWS::AccountId}"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireFramesBackstop
+            Status: Enabled
+            ExpirationInDays: 1
+
+  # Runs every time a frame lands in frames/ and counts the people in it.
+  CrowdCounterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: CrowdCounterFunction
+      Handler: com.crowdpulse.CrowdCounterHandler::handleRequest
+      Environment:
+        Variables:
+          MIN_CONFIDENCE: "60"   # ignore detections Rekognition is less than 60% sure of
+      Policies:
+        # Least privilege: read frames from this bucket only, and call
+        # Rekognition's detect APIs only.
+        - S3ReadPolicy:
+            BucketName: !Sub "${AWS::StackName}-frames-${AWS::AccountId}"
+        - RekognitionDetectOnlyPolicy: {}
+      Events:
+        FrameUploaded:
+          Type: S3
+          Properties:
+            Bucket: !Ref FramesBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: frames/
+
+Outputs:
+  FramesBucketName:
+    Description: Upload frames to s3://<this bucket>/frames/
+    Value: !Ref FramesBucket
+  CrowdCounterFunctionName:
+    Description: Lambda function that counts people
+    Value: !Ref CrowdCounterFunction
